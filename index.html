@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>记忆报刊亭 | Memory Kiosk</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@300;400;600&family=ZCOOL+XiaoWei&display=swap" rel="stylesheet">
+    
+    <!-- Three.js & Plugins -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js" crossorigin="anonymous"></script>
+
+    <link rel="manifest" href="manifest.json">
+
+    <style>
+        /* 色板定义 */
+        :root {
+            --day-top: #dbe7e9;   
+            --day-bot: #f5f5f0;   
+            --night-top: #000000; 
+            --night-bot: #080808;
+            --kiosk-roof: #a8c0b0; 
+            --text-main: #5f6c7b;
+        }
+
+        body {
+            margin: 0; overflow: hidden;
+            font-family: 'Noto Serif SC', serif;
+            background: linear-gradient(to bottom, var(--day-top), var(--day-bot));
+            transition: background 2.5s ease-in-out;
+            color: var(--text-main);
+            touch-action: none; /* 优化移动端触摸 */
+        }
+
+        body.night-mode {
+            background: linear-gradient(to bottom, var(--night-top), var(--night-bot));
+            color: #a3a3a3;
+        }
+
+        #canvas-container { position: fixed; inset: 0; z-index: 1; outline: none; }
+
+        /* UI 容器 */
+        #ui-layer {
+            position: absolute; inset: 0; z-index: 20;
+            pointer-events: none;
+            display: flex; justify-content: center; align-items: center;
+            transition: backdrop-filter 1s;
+        }
+        #ui-layer.active {
+            pointer-events: auto;
+            backdrop-filter: blur(10px); 
+            background: rgba(255, 255, 255, 0.15);
+        }
+        body.night-mode #ui-layer.active { background: rgba(0, 0, 0, 0.7); }
+
+        /* 卡片容器 */
+        .card-panel {
+            background: rgba(255, 255, 255, 0.92);
+            border-radius: 32px;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.05);
+            border: 1px solid rgba(255,255,255,0.8);
+            opacity: 0; transform: translateY(20px) scale(0.95);
+            pointer-events: none; position: absolute;
+            transition: all 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+            display: flex; flex-direction: column;
+        }
+        .card-panel.show { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+        body.night-mode .card-panel {
+            background: rgba(20, 20, 20, 0.95);
+            border-color: rgba(255,255,255,0.08);
+            color: #e5e5e5;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.8);
+        }
+
+        /* 按钮 */
+        .icon-btn {
+            position: fixed; width: 44px; height: 44px;
+            background: rgba(255,255,255,0.6); backdrop-filter: blur(4px);
+            border-radius: 50%; display: flex; align-items: center; justify-content: center;
+            cursor: pointer; z-index: 30; transition: all 0.3s; color: #718096;
+        }
+        .icon-btn:hover { transform: scale(1.1); background: white; color: #76aaa3; }
+        body.night-mode .icon-btn { background: rgba(30, 30, 30, 0.8); color: #888; border: 1px solid #333; }
+        body.night-mode .icon-btn:hover { background: #222; color: #eecfa1; }
+
+        .btn-primary {
+            background: linear-gradient(135deg, #a8c0b0 0%, #76aaa3 100%);
+            color: white; border-radius: 99px; padding: 12px 36px;
+            font-weight: 500; letter-spacing: 2px;
+            box-shadow: 0 10px 20px rgba(118, 170, 163, 0.25);
+            transition: all 0.3s;
+        }
+        .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 15px 25px rgba(118, 170, 163, 0.35); }
+        body.night-mode .btn-primary {
+            background: linear-gradient(135deg, #333 0%, #555 100%);
+            box-shadow: 0 10px 20px rgba(0,0,0,0.5); color: #eecfa1;
+        }
+
+        /* 关闭按钮 */
+        .close-btn {
+            position: absolute; top: 24px; right: 24px;
+            width: 32px; height: 32px;
+            display: flex; align-items: center; justify-content: center;
+            border-radius: 50%;
+            color: #9ca3af; cursor: pointer; transition: all 0.2s;
+            background: rgba(255,255,255,0.5);
+            z-index: 50;
+        }
+        .close-btn:hover { background: white; color: #ef4444; transform: rotate(90deg); }
+        body.night-mode .close-btn { background: rgba(255,255,255,0.1); color: #666; }
+        body.night-mode .close-btn:hover { background: rgba(255,255,255,0.2); color: #f87171; }
+
+        .font-title { font-family: 'ZCOOL XiaoWei', serif; }
+
+        /* 粒子 */
+        .particle {
+            position: absolute; pointer-events: none;
+            animation: floatUp 4s ease-out forwards;
+            font-family: 'ZCOOL XiaoWei', serif; color: #76aaa3;
+        }
+        body.night-mode .particle { color: #eecfa1; text-shadow: 0 0 5px #eecfa1; }
+        @keyframes floatUp { 0% { transform: translateY(0) scale(0.8); opacity: 0; } 20% { opacity: 0.8; } 100% { transform: translateY(-80px) scale(1.2); opacity: 0; } }
+
+        /* 种子纸 */
+        .seed-paper { background-color: #fbfaf8; background-image: url("data:image/svg+xml,%3Csvg width='200' height='200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.7' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.06'/%3E%3C/svg%3E"); }
+        body.night-mode .seed-paper { background-color: #1a1a1a; filter: invert(0.9) hue-rotate(180deg); }
+        body.night-mode .seed-paper > * { filter: invert(1) hue-rotate(180deg); }
+
+        /* 网格 & 标签 */
+        .shelf-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+        .shelf-slot {
+            aspect-ratio: 1; border-radius: 12px; border: 1px dashed #cbd5e1;
+            display: flex; align-items: center; justify-content: center;
+            cursor: pointer; transition: 0.3s; color: #cbd5e1; font-size: 18px; background: rgba(255,255,255,0.4);
+        }
+        body.night-mode .shelf-slot { border-color: #444; background: rgba(255,255,255,0.05); color: #666; }
+        .shelf-slot:hover { border-color: #76aaa3; background: rgba(168, 192, 176, 0.15); }
+        body.night-mode .shelf-slot:hover { border-color: #eecfa1; background: rgba(238, 207, 161, 0.1); }
+        .shelf-slot.filled {
+            border-style: solid; border-color: transparent; background: white;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.05); color: #76aaa3;
+        }
+        body.night-mode .shelf-slot.filled { background: #333; color: #eecfa1; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
+        .shelf-slot.active-light {
+            border-color: #eecfa1; box-shadow: 0 0 25px #eecfa1; 
+            animation: pulse 2s infinite ease-in-out; z-index: 10; background: #fffbeb;
+        }
+        body.night-mode .shelf-slot.active-light { background: #4a3b2a; box-shadow: 0 0 30px #eecfa1; }
+        @keyframes pulse { 0%,100% { box-shadow: 0 0 15px #eecfa1; } 50% { box-shadow: 0 0 30px #eecfa1; } }
+
+        .tag-cloud-item {
+            padding: 6px 16px; background: #f1f5f9; border-radius: 20px;
+            font-size: 12px; color: #64748b; cursor: pointer; transition: 0.2s;
+        }
+        body.night-mode .tag-cloud-item { background: #333; color: #aaa; }
+        .tag-cloud-item:hover { background: #a8c0b0; color: white; }
+        body.night-mode .tag-cloud-item:hover { background: #eecfa1; color: #222; }
+
+        .ai-sparkle { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; color: #94a3b8; margin-top: 8px; }
+
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+
+    <!-- 顶部按钮 -->
+    <div onclick="toggleTheme()" class="icon-btn" style="left: 24px; top: 24px;" title="切换昼夜">
+        <span id="theme-icon" class="text-xl">☀</span>
+    </div>
+    <div onclick="toggleMap()" class="icon-btn" style="right: 24px; top: 24px;" title="查看地图">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+    </div>
+
+    <!-- 唤醒引导 -->
+    <div id="guide-float" class="fixed bottom-20 left-0 w-full text-center pointer-events-none transition-opacity duration-700 z-10">
+        <div class="inline-block px-8 py-3 rounded-full bg-white/60 backdrop-blur-md text-gray-500 text-sm tracking-[0.2em] shadow-sm border border-white/40">
+            靠近 · 点击屏幕唤醒
+        </div>
+    </div>
+
+    <!-- UI 层 -->
+    <div id="ui-layer">
+        
+        <!-- Phase 2: 输入 -->
+        <div id="view-input" class="card-panel w-full max-w-2xl p-10 h-[65vh] flex flex-col items-center">
+            <button onclick="resetToIdle()" class="close-btn">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+            
+            <div class="text-center mb-6">
+                <h2 class="text-2xl font-title mb-2 tracking-wide">思绪外化</h2>
+                <div class="w-6 h-1 bg-stone-200 mx-auto rounded-full opacity-50"></div>
+            </div>
+
+            <div class="w-full flex-1 relative bg-gradient-to-b from-stone-50/50 to-transparent rounded-2xl border border-stone-100 p-8 night:from-white/5 night:border-white/10">
+                <textarea id="story-input" class="w-full h-full bg-transparent border-none outline-none resize-none text-center text-lg leading-loose placeholder-gray-300 font-serif" 
+                    placeholder="在这里，文字会变成云朵飘向远方..." oninput="handleTyping(event)"></textarea>
+                <div id="particles-container" class="absolute inset-0 pointer-events-none overflow-hidden"></div>
+            </div>
+
+            <div class="mt-8 flex flex-col items-center">
+                <button onclick="processMemory()" class="btn-primary flex items-center gap-2">
+                    生成记忆种子
+                </button>
+                <span class="ai-sparkle">Powered by Gemini</span>
+            </div>
+        </div>
+
+        <!-- Phase 3: 重构 Loading -->
+        <div id="view-process" class="card-panel w-full max-w-sm p-12 text-center flex items-center justify-center flex-col">
+            <div class="relative w-16 h-16 mb-6">
+                <div class="absolute inset-0 border-4 border-stone-100 rounded-full opacity-20"></div>
+                <div class="absolute inset-0 border-4 border-[#a8c0b0] rounded-full border-t-transparent animate-spin"></div>
+            </div>
+            <p id="process-text" class="font-title text-lg tracking-widest animate-pulse opacity-70">正在编织记忆...</p>
+        </div>
+
+        <!-- Phase 4: 记忆报纸 -->
+        <div id="view-result" class="card-panel w-full max-w-md p-0 overflow-hidden flex flex-col h-[75vh]">
+            <button onclick="switchView('view-result', 'view-input')" class="absolute top-4 left-4 z-20 w-8 h-8 flex items-center justify-center rounded-full bg-white/50 hover:bg-white text-gray-400 transition">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" /></svg>
+            </button>
+            
+            <button onclick="resetToIdle()" class="close-btn z-20">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+
+            <div class="seed-paper flex-1 p-10 overflow-y-auto custom-scrollbar relative">
+                <div class="text-center mt-4 mb-8 pb-4 border-b border-stone-200/60">
+                    <div class="text-xs text-stone-400 tracking-[0.3em] mb-2">MEMORY DAILY</div>
+                    <h1 id="paper-title" class="text-3xl font-title">记忆日报</h1>
+                </div>
+                
+                <!-- Image Placeholder -->
+                <div id="memory-stamp-container" class="mb-6 flex justify-center hidden">
+                    <div class="p-2 bg-white shadow-sm border border-gray-100 -rotate-1 rounded-sm">
+                        <img id="memory-stamp-img" src="" class="w-24 h-24 object-cover filter sepia-[0.3] contrast-125" alt="Memory Stamp">
+                    </div>
+                </div>
+
+                <div id="paper-content" class="text-justify leading-9 text-sm px-2 font-serif tracking-wide"></div>
+                
+                <div class="mt-12 text-center">
+                    <div id="flower-seed-text" class="inline-flex items-center gap-2 text-[10px] text-[#76aaa3] bg-[#eaf4f2] px-4 py-1.5 rounded-full uppercase tracking-widest night:bg-white/10">
+                        Contains Wildflower Seeds
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-white/90 backdrop-blur p-6 border-t border-gray-100 grid grid-cols-2 gap-4 night:bg-black/40 night:border-white/10">
+                <button onclick="chooseOption('take')" class="py-4 bg-[#f0fdf4] hover:bg-[#dcfce7] text-[#15803d] rounded-2xl text-xs font-bold tracking-widest transition-colors flex flex-col items-center justify-center gap-1 night:bg-green-900/30 night:text-green-200">
+                    <span>🌿</span> 带走种下
+                </button>
+                <button onclick="chooseOption('exchange')" class="py-4 bg-[#fffbeb] hover:bg-[#fef3c7] text-[#b45309] rounded-2xl text-xs font-bold tracking-widest transition-colors flex flex-col items-center justify-center gap-1 night:bg-yellow-900/30 night:text-yellow-200">
+                    <span>📮</span> 放入交换
+                </button>
+            </div>
+        </div>
+
+        <!-- Phase 5-1: 带走 (领取) -->
+        <div id="view-take" class="card-panel w-full max-w-sm p-8 text-center">
+            <button onclick="resetToIdle()" class="close-btn">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+
+            <div class="text-6xl mb-4 animate-bounce">🎁</div>
+            <h3 class="text-xl font-bold mb-4 font-title">领取种子报纸</h3>
+            <div class="text-left bg-stone-50 p-6 rounded-2xl text-xs text-gray-500 leading-relaxed mb-8 night:bg-white/5 night:text-gray-400">
+                <p class="font-bold mb-2">种植指南：</p>
+                <ul class="list-disc pl-4 space-y-1">
+                    <li>寻找一片湿润的土壤</li>
+                    <li>将报纸埋入 1cm 深处</li>
+                    <li>静待发芽，在这个春天</li>
+                </ul>
+            </div>
+            <button onclick="resetToIdle()" class="text-gray-400 text-sm hover:text-[#76aaa3] underline tracking-widest">结束旅程</button>
+        </div>
+
+        <!-- Phase 5-2: 交换 -->
+        <div id="view-exchange" class="card-panel w-full max-w-lg p-8">
+            <button onclick="switchView('view-exchange', 'view-result')" class="absolute top-6 left-6 text-gray-400 hover:text-[#76aaa3]">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" /></svg>
+            </button>
+            
+            <!-- 关闭键 -->
+            <button onclick="resetToIdle()" class="close-btn">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+            
+            <div id="ex-step1" class="text-center mt-4">
+                <h3 class="font-title text-xl mb-1">放入报架</h3>
+                <p class="text-xs opacity-60 mb-8 tracking-wider">选择一个空位，让故事栖息</p>
+                <div class="shelf-grid mb-4" id="shelf-visual"></div>
+            </div>
+
+            <div id="ex-step2" class="hidden text-center mt-4">
+                <h3 class="font-title text-xl mb-1">遇见温暖</h3>
+                <p class="text-xs opacity-60 mb-6 tracking-wider">点击一个词，点亮那个格子</p>
+                <div class="flex flex-wrap justify-center gap-3 mb-8" id="word-cloud"></div>
+                <div id="shelf-hint" class="text-xs text-[#eecfa1] h-4 font-bold tracking-widest"></div>
+            </div>
+        </div>
+
+        <!-- Phase 5-3: 阅读 -->
+        <div id="view-read" class="card-panel w-full max-w-sm p-10 text-center">
+            <!-- 关闭键 -->
+            <button onclick="closeReading()" class="close-btn">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+
+            <div class="py-8 min-h-[200px] flex flex-col items-center justify-center relative">
+                <span class="absolute top-0 left-0 text-5xl text-[#eecfa1] font-serif opacity-40">“</span>
+                <p id="stranger-text" class="font-serif leading-loose px-2 text-sm tracking-wide opacity-90">...</p>
+                <span class="absolute bottom-0 right-0 text-5xl text-[#eecfa1] font-serif opacity-40 rotate-180">“</span>
+            </div>
+            
+            <div class="mt-6 text-center flex flex-col items-center gap-2">
+                <button id="tts-btn" class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center hover:bg-[#76aaa3] hover:text-white transition night:bg-gray-800" onclick="playStoryAudio()" title="倾听">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" /></svg>
+                </button>
+                <p class="text-xs text-[#76aaa3] opacity-80">"你收下了一段陌生的温柔"</p>
+            </div>
+            
+            <button onclick="closeReading()" class="mt-8 px-8 py-2 rounded-full border border-gray-200 text-gray-400 text-xs hover:bg-gray-50 hover:text-gray-600 transition night:border-gray-700 night:hover:bg-white/10 night:hover:text-gray-200">完成</button>
+        </div>
+
+    </div>
+
+    <!-- 地图弹窗 -->
+    <div id="map-modal" class="fixed inset-0 bg-black/5 z-50 hidden flex items-center justify-center backdrop-blur-sm" onclick="toggleMap()">
+        <div class="bg-white rounded-[32px] p-3 w-full max-w-md mx-6 shadow-2xl transform scale-95 opacity-0 transition-all duration-300" id="map-content" onclick="event.stopPropagation()">
+            <div class="relative aspect-video bg-[#fdfbf7] rounded-[24px] overflow-hidden border border-[#f3f4f6]">
+                <svg width="100%" height="100%" viewBox="0 0 400 225">
+                    <rect width="400" height="225" fill="#fdfbf7"/>
+                    <path d="M-10,180 C150,160 250,80 410,80" stroke="white" stroke-width="20" fill="none" class="drop-shadow-sm"/>
+                    <path d="M120,-10 L120,235" stroke="white" stroke-width="16" class="drop-shadow-sm"/>
+                    <circle cx="300" cy="150" r="50" fill="#d1fae5" opacity="0.6"/>
+                    <rect x="30" y="30" width="60" height="60" rx="12" fill="#e0f2fe" opacity="0.6"/>
+                    <g transform="translate(120, 130)">
+                        <circle r="8" fill="#76aaa3"/>
+                        <circle r="20" fill="#76aaa3" opacity="0.2" class="animate-ping"/>
+                        <rect x="-30" y="-32" width="60" height="20" rx="10" fill="white" stroke="#76aaa3" stroke-width="1.5"/>
+                        <text x="0" y="-18" font-size="9" fill="#5f6c7b" text-anchor="middle" font-weight="bold">当前位置</text>
+                    </g>
+                </svg>
+                <button onclick="toggleMap()" class="absolute top-4 right-4 w-8 h-8 bg-white rounded-full text-gray-400 hover:text-gray-600 flex items-center justify-center shadow-sm">&times;</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Gemini API Setup (Requires valid key)
+        const apiKey = ""; 
+
+        async function callGeminiAPI(prompt) {
+            if(!apiKey) return null;
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+                });
+                if (!response.ok) return null;
+                const data = await response.json();
+                return data.candidates[0].content.parts[0].text;
+            } catch (e) { return null; }
+        }
+
+        async function callImagenAPI(prompt) {
+            if(!apiKey) return null;
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict?key=${apiKey}`;
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ 
+                        instances: [{ prompt: prompt + ", watercolor style, minimalist, healing, white background" }], 
+                        parameters: { sampleCount: 1 } 
+                    })
+                });
+                if (!response.ok) return null;
+                const data = await response.json();
+                return data.predictions ? `data:image/png;base64,${data.predictions[0].bytesBase64Encoded}` : null;
+            } catch (e) { return null; }
+        }
+
+        async function callTTSAPI(text) {
+            if(!apiKey) return null;
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: text }] }],
+                        generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } } }
+                    })
+                });
+                if (!response.ok) return null;
+                const data = await response.json();
+                return data.candidates[0].content.parts[0].inlineData.data;
+            } catch (e) { return null; }
+        }
+
+        function playPCM(base64) {
+            const binary = atob(base64);
+            const bytes = new Uint8Array(binary.length);
+            for (let i=0; i<binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            const wavHeader = new Uint8Array(44);
+            const view = new DataView(wavHeader.buffer);
+            const sr = 24000;
+            writeString(view,0,'RIFF'); view.setUint32(4,36+bytes.length,true); writeString(view,8,'WAVE');
+            writeString(view,12,'fmt '); view.setUint32(16,16,true); view.setUint16(20,1,true); view.setUint16(22,1,true);
+            view.setUint32(24,sr,true); view.setUint32(28,sr*2,true); view.setUint16(32,2,true); view.setUint16(34,16,true);
+            writeString(view,36,'data'); view.setUint32(40,bytes.length,true);
+            const blob = new Blob([wavHeader, bytes], {type:'audio/wav'});
+            new Audio(URL.createObjectURL(blob)).play();
+        }
+        function writeString(v,o,s){ for(let i=0;i<s.length;i++) v.setUint8(o+i,s.charCodeAt(i)); }
+        function cleanJSON(t) { return t.replace(/^```json\s*/,'').replace(/\s*```$/,''); }
+
+        /* 3D SCENE */
+        const CONFIG = {
+            colors: {
+                roof: 0xa8c0b0, body: 0xfdfbf7, wood: 0xe8d5b7, textOnScreen: '#ffffff'
+            }
+        };
+
+        let scene, camera, renderer, raycaster, mouse, controls;
+        let kioskGroup, screenMesh, dogGroup;
+        let isNight = false;
+        let clock = new THREE.Clock();
+        let dogState = { action: 'hidden', timer: 0, sitTimer: 0 };
+
+        const cloudShader = {
+            uniforms: { iTime: { value: 0 } },
+            vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+            fragmentShader: `
+                uniform float iTime; varying vec2 vUv;
+                float circle(vec2 uv, vec2 pos, float r) { float d = length(uv - pos); return smoothstep(r, r - 0.02, d); }
+                float drawCloud(vec2 uv, vec2 pos, float size) { float c = 0.0; c += circle(uv, pos, 0.25 * size); c += circle(uv, pos + vec2(0.2 * size, -0.05 * size), 0.2 * size); c += circle(uv, pos + vec2(-0.2 * size, -0.05 * size), 0.2 * size); return c; }
+                void main() {
+                    vec2 uv = vUv;
+                    vec3 colorTop = vec3(0.69, 0.77, 0.87); vec3 colorBot = vec3(0.89, 0.89, 0.86);
+                    vec3 bg = mix(colorBot, colorTop, uv.y);
+                    float time = iTime * 0.08; 
+                    float c1 = drawCloud(vec2(fract(uv.x + time * 0.5), uv.y), vec2(0.3, 0.6), 0.5);
+                    float c2 = drawCloud(vec2(fract(uv.x + time * 0.3 + 0.5), uv.y), vec2(0.7, 0.75), 0.4);
+                    vec3 cloudColor = vec3(0.98, 0.98, 0.98);
+                    vec3 finalColor = mix(bg, cloudColor, clamp(c1 + c2, 0.0, 0.95));
+                    gl_FragColor = vec4(finalColor, 1.0);
+                }
+            `
+        };
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.fog = new THREE.Fog(0xdbe7e9, 8, 25);
+
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth/window.innerHeight, 0.1, 100);
+            camera.position.set(5, 3.2, 7.5);
+
+            renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.1; 
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.minDistance = 4; controls.maxDistance = 12;
+            controls.maxPolarAngle = Math.PI/2 - 0.05;
+
+            const ambient = new THREE.AmbientLight(0xffffff, 0.9);
+            ambient.name = "ambient";
+            scene.add(ambient);
+
+            const sun = new THREE.DirectionalLight(0xfffbf0, 0.8);
+            sun.name = "sun";
+            sun.position.set(6, 8, 4);
+            sun.castShadow = true;
+            sun.shadow.mapSize.set(1024, 1024);
+            sun.shadow.bias = -0.0005;
+            scene.add(sun);
+
+            createGround();
+            createKiosk();
+            createLamp();
+            createDog();
+
+            raycaster = new THREE.Raycaster();
+            mouse = new THREE.Vector2();
+            
+            // Improved Interaction Handling for PC/Mobile
+            let pointerDownX = 0;
+            let pointerDownY = 0;
+            let pointerDownTime = 0;
+
+            renderer.domElement.addEventListener('pointerdown', (e) => {
+                pointerDownX = e.clientX;
+                pointerDownY = e.clientY;
+                pointerDownTime = Date.now();
+            });
+
+            renderer.domElement.addEventListener('pointerup', (e) => {
+                const timeDiff = Date.now() - pointerDownTime;
+                const distDiff = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
+                
+                if (timeDiff < 300 && distDiff < 5) {
+                    handleClick(e);
+                }
+            });
+            
+            window.addEventListener('mousemove', e => {
+                mouse.x = (e.clientX/window.innerWidth)*2-1; mouse.y = -(e.clientY/window.innerHeight)*2+1;
+                raycaster.setFromCamera(mouse, camera);
+                const intersects = raycaster.intersectObjects(scene.children, true);
+                let hit = false;
+                for (let i = 0; i < intersects.length; i++) {
+                    let obj = intersects[i].object;
+                    if (obj.name === 'screen' || obj.name === 'paper_vertical') { hit = true; break; }
+                    while(obj.parent && obj.parent !== scene) {
+                        if(obj.name === 'dog_root') { hit = true; break; }
+                        obj = obj.parent;
+                    }
+                    if(obj.name === 'dog_root') { hit = true; break; }
+                }
+                document.body.style.cursor = hit ? 'pointer' : 'default';
+            });
+
+            window.addEventListener('resize', onResize);
+            animate();
+        }
+
+        function createGround() {
+            const geo = new THREE.PlaneGeometry(100, 100);
+            const mat = new THREE.MeshStandardMaterial({ color: 0xf5f5f0, roughness: 1 });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.rotation.x = -Math.PI/2;
+            mesh.receiveShadow = true;
+            scene.add(mesh);
+        }
+
+        function createKiosk() {
+            kioskGroup = new THREE.Group();
+            const body = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.8, 1.8), new THREE.MeshStandardMaterial({ color: CONFIG.colors.body }));
+            body.position.y = 1.4; body.castShadow = true; body.receiveShadow = true; kioskGroup.add(body);
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(2.3, 0.85, 4), new THREE.MeshStandardMaterial({ color: CONFIG.colors.roof }));
+            roof.position.y = 3.22; roof.rotation.y = Math.PI/4; roof.castShadow = true; kioskGroup.add(roof);
+            const frame = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.4, 0.1), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+            frame.position.set(0, 1.7, 0.91); kioskGroup.add(frame);
+            const screenGeo = new THREE.PlaneGeometry(1.0, 1.2);
+            const screenMat = new THREE.ShaderMaterial({ uniforms: cloudShader.uniforms, vertexShader: cloudShader.vertexShader, fragmentShader: cloudShader.fragmentShader });
+            screenMesh = new THREE.Mesh(screenGeo, screenMat);
+            screenMesh.position.set(0, 1.7, 0.97); screenMesh.name = "screen"; kioskGroup.add(screenMesh);
+            const cvs = document.createElement('canvas'); cvs.width=512; cvs.height=614; const ctx = cvs.getContext('2d');
+            ctx.font = "bold 60px 'ZCOOL XiaoWei'"; ctx.fillStyle = "rgba(255,255,255,0.95)"; ctx.textAlign="center"; ctx.shadowBlur=5; ctx.shadowColor="rgba(0,0,0,0.1)";
+            ctx.fillText("记忆", 256, 280); ctx.fillText("报刊亭", 256, 360);
+            const tTex = new THREE.CanvasTexture(cvs);
+            const tMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.2), new THREE.MeshBasicMaterial({ map: tTex, transparent: true }));
+            tMesh.position.set(0, 1.7, 0.98); tMesh.name = "screen"; kioskGroup.add(tMesh);
+            const sMat = new THREE.MeshStandardMaterial({ color: CONFIG.colors.wood });
+            for(let i=0; i<3; i++){
+                const s = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.05, 0.8), sMat);
+                s.position.set(-1.0, 1.3+i*0.55, 0); s.castShadow = true;
+                for(let j=0; j<3; j++) {
+                    const p = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.25, 0.15), new THREE.MeshStandardMaterial({ color: [0xd3e0dc,0xf2e6d8,0xe6d8d8][(i+j)%3] }));
+                    p.position.set(0, 0.125, -0.2 + j * 0.2); p.rotation.y = (Math.random() - 0.5) * 0.2; p.name = "paper_vertical";
+                    s.add(p);
+                }
+                kioskGroup.add(s);
+            }
+            scene.add(kioskGroup);
+        }
+
+        function createLamp() {
+            const g = new THREE.Group(); g.position.set(3.2, 0, 1.8); 
+            const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 4.5), new THREE.MeshStandardMaterial({color:0x4a5568}));
+            pole.position.y=2.25; g.add(pole);
+            const head = new THREE.Mesh(new THREE.ConeGeometry(0.3,0.3,8,1,true), new THREE.MeshStandardMaterial({color:0x4a5568}));
+            head.position.set(-0.5,4.3,0); head.rotation.z=Math.PI/4; g.add(head);
+            const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.1), new THREE.MeshBasicMaterial({color:0xffffee}));
+            bulb.position.y=-0.1; bulb.name="lamp_bulb"; head.add(bulb);
+            const light = new THREE.PointLight(0xffaa00, 0, 8);
+            light.position.y=-0.2; light.name="lamp_light"; head.add(light);
+            scene.add(g);
+        }
+
+        function createDog() {
+            dogGroup = new THREE.Group();
+            dogGroup.name = "dog_root"; 
+            const furMat = new THREE.MeshStandardMaterial({ color: 0xd7ccc8, roughness: 0.8 });
+            const noseMat = new THREE.MeshStandardMaterial({ color: 0x3e2723 });
+
+            const body = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.3, 0.6), furMat);
+            body.position.y = 0.45; body.castShadow = true; 
+            dogGroup.add(body);
+            dogGroup.userData.body = body;
+
+            const headGroup = new THREE.Group();
+            headGroup.position.set(0, 0.6, 0.35);
+            dogGroup.add(headGroup);
+            dogGroup.userData.head = headGroup;
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.35, 0.35), furMat);
+            head.castShadow = true; headGroup.add(head);
+            const nose = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.05), noseMat);
+            nose.position.set(0, 0, 0.18); headGroup.add(nose);
+            const earL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.05), furMat);
+            earL.position.set(0.12, 0.2, 0); headGroup.add(earL);
+            const earR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.05), furMat);
+            earR.position.set(-0.12, 0.2, 0); headGroup.add(earR);
+
+            const legGeo = new THREE.BoxGeometry(0.08, 0.3, 0.08);
+            legGeo.translate(0, -0.15, 0); 
+            const legs = [];
+            const pos = [{x:0.12,y:0.3,z:0.2}, {x:-0.12,y:0.3,z:0.2}, {x:0.12,y:0.3,z:-0.2}, {x:-0.12,y:0.3,z:-0.2}];
+            pos.forEach(p => {
+                const leg = new THREE.Mesh(legGeo, furMat);
+                leg.position.set(p.x, p.y, p.z); leg.castShadow = true;
+                dogGroup.add(leg); legs.push(leg);
+            });
+            dogGroup.userData.legs = legs;
+
+            const tail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.2, 0.05), furMat);
+            tail.geometry.translate(0, 0.1, 0);
+            tail.position.set(0, 0.45, -0.3); tail.rotation.x = -0.5;
+            dogGroup.add(tail);
+            dogGroup.userData.tail = tail;
+
+            dogGroup.position.set(3, 0, 2);
+            dogGroup.visible = false; 
+            scene.add(dogGroup);
+        }
+
+        function updateDog(dt) {
+            if (!isNight) return;
+            if (!dogGroup || !dogGroup.userData.body) return;
+
+            dogState.timer += dt;
+            
+            if (dogState.action === 'hidden') {
+                dogState.action = 'walk';
+                dogGroup.position.set(3, 0, 3);
+            }
+
+            if (dogState.action === 'walk') {
+                const speed = 0.6; const angle = dogState.timer * speed;
+                const cx = 3.0, cz = 2.0; 
+                const x = cx + Math.cos(angle) * 1.2;
+                const z = cz + Math.sin(angle) * 1.2;
+                dogGroup.position.set(x, 0, z);
+                const nextX = cx + Math.cos(angle + 0.1) * 1.2;
+                const nextZ = cz + Math.sin(angle + 0.1) * 1.2;
+                dogGroup.lookAt(nextX, 0, nextZ);
+
+                dogGroup.userData.body.position.y = THREE.MathUtils.lerp(dogGroup.userData.body.position.y, 0.45, 0.1);
+                dogGroup.userData.body.rotation.x = THREE.MathUtils.lerp(dogGroup.userData.body.rotation.x, 0, 0.1);
+                dogGroup.userData.head.position.y = THREE.MathUtils.lerp(dogGroup.userData.head.position.y, 0.6, 0.1);
+                dogGroup.userData.head.position.z = THREE.MathUtils.lerp(dogGroup.userData.head.position.z, 0.35, 0.1);
+
+                const t = dogState.timer * 10; const amp = 0.4; const legs = dogGroup.userData.legs;
+                legs.forEach(l => l.position.y = 0.3); 
+                
+                legs[0].rotation.x = Math.sin(t) * amp;
+                legs[3].rotation.x = Math.sin(t) * amp;
+                legs[1].rotation.x = Math.sin(t + Math.PI) * amp;
+                legs[2].rotation.x = Math.sin(t + Math.PI) * amp;
+                dogGroup.userData.tail.rotation.z = Math.sin(t * 2) * 0.2;
+
+                if (Math.random() < 0.001) { dogState.action = 'sit'; dogState.sitTimer = 0; }
+            }
+            else if (dogState.action === 'sit') {
+                dogState.sitTimer += dt;
+                
+                const body = dogGroup.userData.body;
+                body.position.y = THREE.MathUtils.lerp(body.position.y, 0.32, 0.05); 
+                body.rotation.x = THREE.MathUtils.lerp(body.rotation.x, -0.4, 0.05); 
+
+                const head = dogGroup.userData.head;
+                head.position.y = THREE.MathUtils.lerp(head.position.y, 0.55, 0.05);
+                head.position.z = THREE.MathUtils.lerp(head.position.z, 0.25, 0.05); 
+                head.rotation.y = Math.sin(dogState.sitTimer) * 0.3;
+
+                const legs = dogGroup.userData.legs;
+                legs[0].position.y = 0.3; legs[1].position.y = 0.3;
+                legs[0].rotation.x = THREE.MathUtils.lerp(legs[0].rotation.x, 0, 0.1);
+                legs[1].rotation.x = THREE.MathUtils.lerp(legs[1].rotation.x, 0, 0.1);
+                
+                legs[2].position.y = THREE.MathUtils.lerp(legs[2].position.y, 0.15, 0.1);
+                legs[3].position.y = THREE.MathUtils.lerp(legs[3].position.y, 0.15, 0.1);
+                legs[2].rotation.x = THREE.MathUtils.lerp(legs[2].rotation.x, -1.2, 0.1);
+                legs[3].rotation.x = THREE.MathUtils.lerp(legs[3].rotation.x, -1.2, 0.1);
+
+                dogGroup.userData.tail.rotation.z = Math.sin(dogState.sitTimer * 3) * 0.1;
+
+                if (dogState.sitTimer > 3.0) dogState.action = 'walk';
+            }
+        }
+
+        function handleClick(e) {
+            mouse.x = (e.clientX/window.innerWidth)*2-1; mouse.y = -(e.clientY/window.innerHeight)*2+1;
+            raycaster.setFromCamera(mouse, camera);
+            const hits = raycaster.intersectObjects(scene.children, true);
+            
+            if (hits.length > 0) {
+                let obj = hits[0].object;
+                let targetName = obj.name;
+                while(!targetName && obj.parent) { obj = obj.parent; targetName = obj.name; }
+                if (targetName === 'screen') wakeUpApp();
+                else if (targetName === 'paper_vertical') read3DPaper();
+                else if (targetName === 'dog_root' || targetName === 'dog_body') interactWithDog();
+            }
+        }
+
+        function interactWithDog() {
+            if(!isNight) return;
+            dogState.action = 'sit'; dogState.sitTimer = 0; 
+            const toast = document.createElement('div');
+            toast.className = "fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-white/90 backdrop-blur px-6 py-3 rounded-full shadow-xl text-gray-600 text-sm z-50 pointer-events-none animate-bounce";
+            toast.innerText = "小狗蹭了蹭你的手...";
+            document.body.appendChild(toast);
+            setTimeout(() => toast.remove(), 2000);
+        }
+
+        function wakeUpApp() {
+            controls.enabled = false;
+            gsap.to('#guide-float', { opacity: 0, y: 20 });
+            gsap.to(camera.position, { x: 0, y: 1.7, z: 2.5, duration: 1.5, ease: "power2.inOut" });
+            gsap.to(camera.rotation, { x: 0, y: 0, z: 0, duration: 1.5, onUpdate: () => camera.lookAt(0, 1.7, 0) });
+            setTimeout(() => {
+                document.getElementById('ui-layer').classList.add('active');
+                switchView(null, 'view-input');
+            }, 1000);
+        }
+
+        function read3DPaper() {
+            controls.enabled = false;
+            gsap.to('#guide-float', { opacity: 0, y: 20 });
+            gsap.to(camera.position, { x: -2, y: 2, z: 4, duration: 1.2, ease: "power2.out" });
+            gsap.to(camera.rotation, { x: 0, y: 0, z: 0, duration: 1.2, onUpdate: () => camera.lookAt(0, 1.5, 0) });
+            setTimeout(() => {
+                document.getElementById('ui-layer').classList.add('active');
+                
+                let text = "";
+                if (isNight) {
+                    text = "一张泛黄的报纸：\n“记得按时吃饭，今天的夕阳很美。”";
+                } else {
+                    text = "一份清晨的报纸：\n“愿你在喧嚣的世界里，找到属于自己的一方宁静。”";
+                }
+                document.getElementById('stranger-text').innerText = text;
+                
+                switchView(null, 'view-read');
+            }, 800);
+        }
+
+        function closeReading() { resetToIdle(); }
+
+        function resetToIdle() {
+            document.getElementById('ui-layer').classList.remove('active');
+            document.querySelectorAll('.card-panel').forEach(el => el.classList.remove('show'));
+            gsap.to('#guide-float', { opacity: 1, y: 0, delay: 0.5 });
+            gsap.to(camera.position, { x: 5, y: 3.2, z: 7.5, duration: 1.5, ease: "power2.inOut", onComplete: () => controls.enabled = true });
+            document.getElementById('story-input').value = "";
+        }
+
+        function switchView(from, to) {
+            if(from) document.getElementById(from).classList.remove('show');
+            setTimeout(() => document.getElementById(to).classList.add('show'), from ? 400 : 0);
+        }
+
+        function handleTyping(e) {
+            const c = e.target.value.slice(-1);
+            if(c && c.trim()){
+                const p=document.createElement('div'); p.className='particle text-xl'; p.innerText=c;
+                p.style.left=(20+Math.random()*60)+'%'; p.style.top='70%';
+                document.getElementById('particles-container').appendChild(p);
+                setTimeout(()=>p.remove(),4000);
+            }
+        }
+
+        async function processMemory() {
+            const val = document.getElementById('story-input').value;
+            if(!val) return;
+            switchView('view-input', 'view-process');
+            
+            try {
+                // 1. Text Generation
+                const prompt = `你是一个治愈系的心理疗愈师和诗人。请重写以下这段用户的记忆，使其更加优美、治愈、富有哲理。
+                保持第一人称。
+                同时，请为这段记忆起一个简短的标题（不要太长）。
+                提取3个情感关键词。
+                根据情感推荐一种花（如：满天星、向日葵、薰衣草、勿忘我、雏菊）。
+                
+                用户输入：${val}
+                
+                请以纯 JSON 格式返回，不要包含 markdown 标记。格式如下：
+                {
+                    "title": "标题",
+                    "rewritten": "重写后的内容",
+                    "keywords": ["词1", "词2", "词3"],
+                    "flower": "花名"
+                }`;
+
+                const result = await callGeminiAPI(prompt);
+                const cleanResult = cleanJSON(result);
+                const data = JSON.parse(cleanResult);
+
+                document.getElementById('paper-title').innerText = data.title;
+                document.getElementById('paper-content').innerHTML = data.rewritten.split('').map(c => Math.random()>0.8 ? `<span class="font-bold text-[#76aaa3] bg-[#eaf4f2] px-0.5 rounded">${c}</span>`:c).join('');
+                document.getElementById('flower-seed-text').innerText = `含 30% ${data.flower} 种子`;
+
+                // 2. Image Generation
+                const keywordsStr = data.keywords.join(", ");
+                callImagenAPI(keywordsStr).then(imgUrl => {
+                    if (imgUrl) {
+                        const img = document.getElementById('memory-stamp-img');
+                        img.src = imgUrl;
+                        document.getElementById('memory-stamp-container').classList.remove('hidden');
+                    }
+                });
+
+                switchView('view-process', 'view-result');
+
+            } catch (error) {
+                console.error("Gemini failed", error);
+                // Fallback
+                document.getElementById('paper-title').innerText = "记忆碎片";
+                document.getElementById('paper-content').innerHTML = val.split('').map(c => Math.random()>0.8 ? `<span class="font-bold text-[#76aaa3] bg-[#eaf4f2] px-0.5 rounded">${c}</span>`:c).join('');
+                switchView('view-process', 'view-result');
+            }
+        }
+
+        function chooseOption(type) {
+            if(type==='take') switchView('view-result', 'view-take');
+            else {
+                switchView('view-result', 'view-exchange');
+                const g = document.getElementById('shelf-visual'); g.innerHTML='';
+                for(let i=0; i<12; i++) {
+                    const d = document.createElement('div');
+                    d.className = 'shelf-slot'; d.innerText = "+";
+                    d.onclick = () => placePaper(d);
+                    if(Math.random()>0.7) {
+                        d.classList.add('filled'); d.innerText = ["📜","✨"][Math.floor(Math.random()*2)];
+                        d.onclick=null;
+                    }
+                    g.appendChild(d);
+                }
+                document.getElementById('ex-step1').classList.remove('hidden');
+                document.getElementById('ex-step2').classList.add('hidden');
+            }
+        }
+
+        function placePaper(el) {
+            if(el.classList.contains('filled')) return;
+            el.innerText="📖"; el.classList.add('filled');
+            setTimeout(() => {
+                document.getElementById('ex-step1').classList.add('hidden');
+                document.getElementById('ex-step2').classList.remove('hidden');
+                initCloud();
+            }, 800);
+        }
+
+        function initCloud() {
+            const tags=["勇气","遗憾","童年","雨天","告别","释然"];
+            const c=document.getElementById('word-cloud'); c.innerHTML='';
+            tags.forEach(t=>{
+                const b=document.createElement('div'); b.className='tag-cloud-item'; b.innerText=t;
+                b.onclick=()=>fetchStory(t);
+                c.appendChild(b);
+            });
+            document.getElementById('shelf-hint').innerText = "";
+        }
+
+        let currentStrangerStory = "";
+
+        async function fetchStory(tag) {
+            const slots = document.querySelectorAll('.shelf-slot.filled');
+            const t = slots[Math.floor(Math.random()*slots.length)];
+            slots.forEach(s=>s.classList.remove('active-light'));
+            t.classList.add('active-light');
+            document.getElementById('shelf-hint').innerText = "已点亮格子，请取阅";
+            
+            t.onclick = async () => {
+                switchView('view-exchange', 'view-read');
+                document.getElementById('stranger-text').innerText = "AI 正在生成故事...";
+                currentStrangerStory = "";
+
+                try {
+                    const prompt = `请写一个关于“${tag}”的微型治愈故事（100字以内）。风格温暖。不要有标题，直接输出内容。`;
+                    const story = await callGeminiAPI(prompt);
+                    document.getElementById('stranger-text').innerText = story;
+                    currentStrangerStory = story;
+                } catch (e) {
+                    const fallback = `关于${tag}：\n生活偶尔会下雨，但没关系，我在雨里等你。`;
+                    document.getElementById('stranger-text').innerText = fallback;
+                    currentStrangerStory = fallback;
+                }
+            };
+        }
+
+        async function playStoryAudio() {
+            if(!currentStrangerStory) return;
+            const btn = document.getElementById('tts-btn');
+            btn.style.opacity = 0.5;
+            try {
+                const audioData = await callTTSAPI(currentStrangerStory);
+                if(audioData) playPCM(audioData);
+            } catch(e) {
+                console.error("Audio failed", e);
+            } finally {
+                btn.style.opacity = 1;
+            }
+        }
+
+        function toggleTheme() {
+            isNight = !isNight;
+            const b=document.body; const ic=document.getElementById('theme-icon');
+            if(isNight) {
+                b.classList.add('night-mode'); ic.innerText="🌙";
+                gsap.to(scene.fog.color, {r:0, g:0, b:0});
+                const sun=scene.getObjectByName('sun'); const amb=scene.getObjectByName('ambient');
+                if(sun) gsap.to(sun,{intensity:0}); 
+                if(amb) gsap.to(amb,{intensity:0.2}); 
+                const l=scene.getObjectByName('lamp_light',true); const lb=scene.getObjectByName('lamp_bulb',true);
+                if(l) gsap.to(l,{intensity:1.8}); 
+                if(lb) lb.material.color.setHex(0xffaa00);
+                if(dogGroup) dogGroup.visible = true;
+            } else {
+                b.classList.remove('night-mode'); ic.innerText="☀";
+                gsap.to(scene.fog.color, {r:219/255, g:231/255, b:233/255});
+                const sun=scene.getObjectByName('sun'); const amb=scene.getObjectByName('ambient');
+                if(sun) gsap.to(sun,{intensity:0.8}); 
+                if(amb) gsap.to(amb,{intensity:0.9});
+                const l=scene.getObjectByName('lamp_light',true); const lb=scene.getObjectByName('lamp_bulb',true);
+                if(l) gsap.to(l,{intensity:0}); 
+                if(lb) lb.material.color.setHex(0xffffee);
+                if(dogGroup) dogGroup.visible = false;
+            }
+        }
+
+        function toggleMap() {
+            const m=document.getElementById('map-modal'); const c=document.getElementById('map-content');
+            if(m.classList.contains('hidden')){ m.classList.remove('hidden'); setTimeout(()=>c.classList.remove('scale-95','opacity-0'),10);}
+            else{ c.classList.add('scale-95','opacity-0'); setTimeout(()=>m.classList.add('hidden'),300);}
+        }
+
+        function onResize(){ camera.aspect=window.innerWidth/window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth,window.innerHeight); }
+        
+        function animate() {
+            requestAnimationFrame(animate);
+            try {
+                const dt = Math.min(clock.getDelta(), 0.1); // Cap dt
+                const elapsed = clock.getElapsedTime();
+                
+                if (controls) controls.update();
+                if (cloudShader && cloudShader.uniforms) cloudShader.uniforms.iTime.value = elapsed;
+                
+                updateDog(dt);
+                
+                if (renderer && scene && camera) {
+                    renderer.render(scene, camera);
+                }
+            } catch (e) {
+                console.error("Animation loop error:", e);
+            }
+        }
+        
+        window.addEventListener('DOMContentLoaded', init);
+    </script>
+</body>
+</html>

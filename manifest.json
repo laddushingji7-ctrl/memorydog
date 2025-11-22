@@ -1,0 +1,22 @@
+{
+  "name": "记忆报刊亭",
+  "short_name": "记忆亭",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "description": "一个治愈心灵的3D交互式记忆交换与种植空间。",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/3790/3790116.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/3790/3790116.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
